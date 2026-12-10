@@ -328,19 +328,53 @@ svg{display:block;flex:none}
     if(tm)req=req.then(function(x){clearTimeout(tm);return x},function(e){clearTimeout(tm);throw e});
     return req;
   }
+  function pickMatch(a,q){
+    if(!a||!a.length)return null;
+    var up=q.trim().toUpperCase().replace(/\s+/g,''),i,m,slug;
+    for(i=0;i<a.length;i++){
+      m=a[i]&&a[i].url&&a[i].url.match(/\/company\/([^\/]+)/);
+      if(m&&decodeURIComponent(m[1]).toUpperCase()===up)return decodeURIComponent(m[1]);
+    }
+    for(i=0;i<a.length;i++){
+      m=a[i]&&a[i].url&&a[i].url.match(/\/company\/([^\/]+)/);
+      if(m){slug=decodeURIComponent(m[1]);if(!/^\d+$/.test(slug))return slug}
+    }
+    m=a[0]&&a[0].url&&a[0].url.match(/\/company\/([^\/]+)/);
+    return m?decodeURIComponent(m[1]):null;
+  }
   function findSym(q){
-    return get('https://www.screener.in/api/company/search/?q='+encodeURIComponent(q)+'&v=3&fts=1',true).then(function(a){
-      var m=a&&a.length&&a[0].url&&a[0].url.match(/\/company\/([^\/]+)/);
-      if(!m)throw new Error('none');return decodeURIComponent(m[1]);
-    }).catch(function(){return q.toUpperCase().replace(/\s+/g,'')});
+    var clean=q.trim();
+    return get('https://www.screener.in/api/company/search/?q='+encodeURIComponent(clean)+'&v=3',true).then(function(a){
+      var s=pickMatch(a,clean);
+      if(s)return s;
+      return get('https://www.screener.in/api/company/search/?q='+encodeURIComponent(clean)+'&v=3&fts=1',true).then(function(b){
+        var s2=pickMatch(b,clean);
+        if(!s2)throw new Error('none');
+        return s2;
+      });
+    }).catch(function(){return clean.toUpperCase().replace(/\s+/g,'')});
   }
   function fetchPage(sym){
     var base='https://www.screener.in/company/'+encodeURIComponent(sym)+'/';
-    return get(base+'consolidated/').catch(function(e){note('page: '+((e&&e.message)||e));return get(base)});
+    return get(base+'consolidated/').then(function(html){
+      var d=parsePage(html);
+      if(d.sg.length||d.g.length||!isNaN(d.eps))return html;
+      return get(base).catch(function(){return html});
+    }).catch(function(e){
+      note('page: '+((e&&e.message)||e));
+      return get(base);
+    });
   }
   function parsePage(html){
-    var doc=new DOMParser().parseFromString(html,'text/html'),o={sg:[],g:[]},h1=doc.querySelector('h1');
+    var doc=new DOMParser().parseFromString(html,'text/html'),o={sg:[],g:[],nse:'',bse:''},h1=doc.querySelector('h1');
     o.name=h1?h1.textContent.replace(/\s+/g,' ').trim():'';
+    doc.querySelectorAll('a[href]').forEach(function(a){
+      var hr=a.getAttribute('href')||'',m;
+      if(!o.nse&&(m=hr.match(/nseindia\.com.*[?&]symbol=([^&#]+)/i)))o.nse=decodeURIComponent(m[1]).trim().toUpperCase();
+      if(!o.bse&&(m=hr.match(/bseindia\.com\/.*\/(\d{6})\/?$/i)))o.bse=m[1];
+    });
+    if(!o.nse){var nm=html.match(/NSE:\s*([A-Z0-9&_-]+)/);if(nm)o.nse=nm[1]}
+    if(!o.bse){var bm=html.match(/BSE:\s*(\d{6})/);if(bm)o.bse=bm[1]}
     doc.querySelectorAll('li').forEach(function(li){
       var t=li.textContent.replace(/\s+/g,' ').trim(),m;
       if((m=t.match(/^Current Price\s*\u20B9?\s*([\d.,]+)/)))o.price=num(m[1]);
@@ -380,9 +414,8 @@ svg{display:block;flex:none}
     if(!best||bestD>90*86400*1000)return{p4:NaN,tooShort:true};
     return{p4:best[1],dt4:new Date(best[0]).toLocaleDateString('en-IN',{month:'short',year:'numeric'}),tooShort:false};
   }
-  function yahooHist(sym){
-    var ys=encodeURIComponent(sym)+(/^\d+$/.test(sym)?'.BO':'.NS');
-    return get('https://query1.finance.yahoo.com/v8/finance/chart/'+ys+'?interval=1wk&range=5y',true).then(function(j){
+  function yahooOne(ys,host){
+    return get('https://'+host+'.finance.yahoo.com/v8/finance/chart/'+ys+'?interval=1wk&range=5y',true).then(function(j){
       var res=j&&j.chart&&j.chart.result&&j.chart.result[0];
       if(!res)return{cmp:NaN,p4:NaN};
       var cmp=res.meta?res.meta.regularMarketPrice:NaN;
@@ -392,7 +425,31 @@ svg{display:block;flex:none}
       }
       var r=pick4Y(pts);
       return{cmp:cmp,p4:r.p4,dt4:r.dt4,tooShort:r.tooShort};
-    }).catch(function(){return{cmp:NaN,p4:NaN}});
+    });
+  }
+  function yahooHist(sym,d){
+    var cands=[],seen={},bestCmp=NaN,anyShort=false;
+    function add(s,sfx){
+      if(!s)return;
+      var ys=encodeURIComponent(s)+sfx;
+      if(!seen[ys]){seen[ys]=1;cands.push(ys)}
+    }
+    if(d&&d.nse)add(d.nse,'.NS');
+    if(!/^\d+$/.test(sym))add(sym,'.NS');
+    if(d&&d.bse)add(d.bse,'.BO');
+    if(/^\d+$/.test(sym))add(sym,'.BO');
+    var i=0;
+    function next(){
+      if(i>=cands.length)return Promise.resolve({cmp:bestCmp,p4:NaN,tooShort:anyShort});
+      var ys=cands[i++];
+      return yahooOne(ys,'query1').catch(function(){return yahooOne(ys,'query2')}).then(function(r){
+        if(!isNaN(r.cmp)&&isNaN(bestCmp))bestCmp=r.cmp;
+        if(r.tooShort)anyShort=true;
+        if(!isNaN(r.p4))return r;
+        return next();
+      }).catch(function(){return next()});
+    }
+    return next();
   }
   function screenerIds(html){
     var list=[],m;
@@ -501,11 +558,13 @@ svg{display:block;flex:none}
       pHist=Promise.resolve(ctx.yh);
     }else{
       setSt(d.name||sym,'Checking 4Y price...');
-      pHist=yahooHist(sym).then(function(yh){
+      pHist=yahooHist(sym,d).then(function(yh){
         if(rid!==reqId)return null;
-        if(!isNaN(yh.p4)||yh.tooShort)return yh;
+        if(!isNaN(yh.p4))return yh;
         return screener4YPrice(ctx.html).then(function(sc){
-          yh.p4=sc.p4;yh.dt4=sc.dt4;yh.tooShort=sc.tooShort;return yh;
+          if(!isNaN(sc.p4)){yh.p4=sc.p4;yh.dt4=sc.dt4;yh.tooShort=sc.tooShort}
+          else if(sc.tooShort)yh.tooShort=true;
+          return yh;
         });
       }).then(function(yh){
         if(rid!==reqId||!yh)return null;
@@ -521,7 +580,7 @@ svg{display:block;flex:none}
       var min2=v('c2min'),cmp=v('cmp'),p4=yh.p4,when=yh.dt4||'4Y';
       if(isNaN(p4)||p4<=0||cmp<=0){
         setCond2('bad',yh.tooShort?'<4Y\u2717':'N/A\u2717');
-        invalidate(d.name||sym,yh.tooShort?'< 4Y price history':'No 4Y price','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+        invalidate(d.name||sym,yh.tooShort?'IPO <4Y (No 2022 price)':'No 4Y price','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
         return;
       }
       var mult=cmp/p4;
