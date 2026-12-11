@@ -63,6 +63,14 @@ svg{display:block;flex:none}
 .tb .ln{height:36px;padding:3px;gap:4px}
 .tn{all:unset;flex:1;text-align:center;height:30px;line-height:30px;border-radius:15px;font-size:12.5px;font-weight:600;color:#c9cde0;cursor:pointer}
 .tn.on{color:#fff;background:linear-gradient(rgba(255,255,255,.24),rgba(255,255,255,.06));box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 14px rgba(138,107,255,.6)}
+.v2h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0 2px 12px}
+.v2a{display:flex;gap:6px}
+.v2b{all:unset;cursor:pointer;font-size:11.5px;font-weight:600;padding:6px 11px;border-radius:14px;border:1px solid rgba(255,255,255,.32);background:rgba(255,255,255,.1);color:#e6e9f7}
+.bkbox{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22);border-radius:18px;padding:10px;margin-bottom:12px}
+.bkbox textarea{width:100%;height:72px;background:rgba(0,0,0,.35);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:10px;padding:8px;font:11px/1.35 ui-monospace,monospace;resize:none;outline:none}
+.bkb{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.bkb .b{padding:7px 10px;font-size:12px}
+.bkst{font-size:11px;color:#c9cde0;margin-top:6px}
 .ch{display:flex;gap:8px;margin:0 2px 14px;flex-wrap:wrap}
 .cp{all:unset;cursor:pointer;font-size:13px;font-weight:600;padding:7px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.08);color:#c9cde0}
 .cp.on{background:rgba(255,255,255,.22);color:#fff;border-color:rgba(255,255,255,.6)}
@@ -147,7 +155,24 @@ svg{display:block;flex:none}
   </div>
 
   <div id="v2" hidden>
-    <div class="sec" style="font-size:18px">Analysed Stocks</div>
+    <div class="v2h">
+      <div class="sec" style="font-size:18px;margin:0">Analysed Stocks</div>
+      <div class="v2a">
+        <button class="v2b" id="bkp">Backup</button>
+        <button class="v2b" id="rst">Restore</button>
+      </div>
+    </div>
+    <div class="bkbox" id="bkbox" hidden>
+      <textarea id="bktxt" placeholder="Paste your backup JSON here, or choose a backup file..."></textarea>
+      <input type="file" id="bkfile" accept=".json,application/json,text/*" hidden>
+      <div class="bkb">
+        <button class="b" id="bkpick" hidden>Choose File</button>
+        <button class="b kp" id="bkcopy">Copy</button>
+        <button class="b kp" id="bkapply" hidden>Restore Now</button>
+        <button class="b" id="bkcls">Close</button>
+      </div>
+      <div class="bkst" id="bkst"></div>
+    </div>
     <div class="ch" id="ch"></div>
     <div id="ls"></div>
   </div>
@@ -264,6 +289,86 @@ svg{display:block;flex:none}
       '<button class="b dl" data-a="del" data-s="'+esc(x.sym)+'">Remove</button></div></div></div>';
     }).join('');
   }
+
+  /* ---- backup & restore ---- */
+  function openBk(isRestore){
+    $('bkbox').hidden=false;
+    $('bkpick').hidden=!isRestore;
+    $('bkapply').hidden=!isRestore;
+    $('bkcopy').hidden=isRestore;
+    $('bkst').textContent='';
+    if(!isRestore){
+      var a=loadList();
+      if(!a.length){$('bktxt').value='';$('bkst').textContent='No analysed stocks to backup yet.';return}
+      var data=JSON.stringify({v:1,cfg:{c1min:$('c1min').value,c2min:$('c2min').value},list:a});
+      $('bktxt').value=data;
+      try{
+        var bl=new Blob([data],{type:'application/json'}),u=URL.createObjectURL(bl),lk=document.createElement('a');
+        lk.href=u;lk.download='mvsak-backup-'+new Date().toISOString().slice(0,10)+'.json';
+        document.body.appendChild(lk);lk.click();document.body.removeChild(lk);
+        setTimeout(function(){URL.revokeObjectURL(u)},1000);
+      }catch(e){}
+      if(navigator.clipboard&&navigator.clipboard.writeText){
+        navigator.clipboard.writeText(data).then(function(){
+          $('bkst').textContent='Backup downloaded & copied ('+a.length+' stocks). Save it safely!';
+        }).catch(function(){
+          $('bkst').textContent='Backup ready ('+a.length+' stocks). Tap Copy and save it safely.';
+        });
+      }else{
+        $('bkst').textContent='Backup ready ('+a.length+' stocks). Tap Copy and save it safely.';
+      }
+    }else{
+      $('bktxt').value='';
+      $('bkst').textContent='Pick your mvsak-backup.json file or paste backup text above.';
+    }
+  }
+  function applyRestore(raw){
+    try{
+      var p=JSON.parse(raw),arr=Array.isArray(p)?p:(p&&Array.isArray(p.list)?p.list:null);
+      if(!arr)throw new Error('Invalid backup format');
+      var curL=loadList(),map={},out=[],added=0;
+      curL.forEach(function(x){if(x&&x.sym){map[x.sym]=x}});
+      arr.forEach(function(x){
+        if(!x||!x.sym||!Array.isArray(x.lv)||!Array.isArray(x.dc))return;
+        var ex=map[x.sym];
+        if(!ex){map[x.sym]=x;added++}
+        else if((x.ts||0)>(ex.ts||0)||(x.status==='keep'&&ex.status!=='keep')){
+          if(ex.status==='keep')x.status='keep';
+          map[x.sym]=x;
+        }
+      });
+      for(var k in map)out.push(map[k]);
+      out.sort(function(a,b){return(b.ts||0)-(a.ts||0)});
+      saveList(out);
+      if(p&&p.cfg){
+        if(p.cfg.c1min!==undefined)$('c1min').value=p.cfg.c1min;
+        if(p.cfg.c2min!==undefined)$('c2min').value=p.cfg.c2min;
+        save();
+      }
+      updCount();renderList();
+      $('bkst').textContent='Restored! '+out.length+' total stocks ('+added+' added).';
+    }catch(e){
+      $('bkst').textContent='Could not restore: '+((e&&e.message)||'invalid JSON');
+    }
+  }
+  $('bkp').addEventListener('click',function(){openBk(false)});
+  $('rst').addEventListener('click',function(){openBk(true)});
+  $('bkcls').addEventListener('click',function(){$('bkbox').hidden=true});
+  $('bkcopy').addEventListener('click',function(){
+    var t=$('bktxt');t.focus();t.select();
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      navigator.clipboard.writeText(t.value).then(function(){$('bkst').textContent='Copied to clipboard!'},function(){document.execCommand('copy');$('bkst').textContent='Copied!'});
+    }else{document.execCommand('copy');$('bkst').textContent='Copied!'}
+  });
+  $('bkpick').addEventListener('click',function(){$('bkfile').value='';$('bkfile').click()});
+  $('bkfile').addEventListener('change',function(){
+    var fl=this.files&&this.files[0];if(!fl)return;
+    var rd=new FileReader();
+    rd.onload=function(){$('bktxt').value=rd.result||'';applyRestore(rd.result||'')};
+    rd.readAsText(fl);
+  });
+  $('bkapply').addEventListener('click',function(){applyRestore($('bktxt').value.trim())});
+
   function show(t){
     $('v1').hidden=t!==1;$('v2').hidden=t!==2;
     $('t1').className='tn'+(t===1?' on':'');$('t2').className='tn'+(t===2?' on':'');
@@ -366,7 +471,7 @@ svg{display:block;flex:none}
     });
   }
   function parsePage(html){
-    var doc=new DOMParser().parseFromString(html,'text/html'),o={sg:[],g:[],nse:'',bse:''},h1=doc.querySelector('h1');
+    var doc=new DOMParser().parseFromString(html,'text/html'),o={sg:[],g:[],nse:'',bse:'',sRatio:NaN,sInfo:''},h1=doc.querySelector('h1');
     o.name=h1?h1.textContent.replace(/\s+/g,' ').trim():'';
     doc.querySelectorAll('a[href]').forEach(function(a){
       var hr=a.getAttribute('href')||'',m;
@@ -382,10 +487,31 @@ svg{display:block;flex:none}
       if((m=t.match(/^Book Value\s*\u20B9?\s*([\d.,]+)/)))o.bv=num(m[1]);
     });
     var pl=doc.getElementById('profit-loss')||doc;
+    var hdrs=[];
+    pl.querySelectorAll('table').forEach(function(t){
+      if(hdrs.length)return;
+      var ths=t.querySelectorAll('thead th');
+      if(ths.length>=6&&/\d{4}/.test(t.textContent)){
+        for(var j=1;j<ths.length;j++)hdrs.push(ths[j].textContent.replace(/\s+/g,' ').trim());
+      }
+    });
     pl.querySelectorAll('tr').forEach(function(tr){
       var c=tr.querySelectorAll('td,th');if(!c.length)return;
-      if(/^EPS in Rs/i.test(c[0].textContent.replace(/\s+/g,' ').trim())){
+      var lbl=c[0].textContent.replace(/\s+/g,' ').trim();
+      if(/^EPS in Rs/i.test(lbl)){
         for(var i=c.length-1;i>0;i--){var x=num(c[i].textContent);if(!isNaN(x)){o.eps=x;break}}
+      }
+      if(isNaN(o.sRatio)&&hdrs.length&&/^(Sales|Revenue|Interest Earned)\b/i.test(lbl)){
+        var yrs=[];
+        for(var k=1;k<c.length&&k-1<hdrs.length;k++){
+          var h=hdrs[k-1],v0=num(c[k].textContent);
+          if(!/TTM/i.test(h)&&/\d{4}/.test(h)&&!isNaN(v0)&&v0>0)yrs.push({l:h,v:v0});
+        }
+        if(yrs.length>=5){
+          var a=yrs[yrs.length-5],b=yrs[yrs.length-1];
+          o.sRatio=b.v/a.v;
+          o.sInfo='4Y Sales '+a.l.replace(/\D*(\d{4})/,'$1')+'\u2192'+b.l.replace(/\D*(\d{4})/,'$1');
+        }
       }
     });
     function tbl(root,re){
@@ -578,18 +704,30 @@ svg{display:block;flex:none}
     return pHist.then(function(yh){
       if(rid!==reqId||!yh)return;
       var min2=v('c2min'),cmp=v('cmp'),p4=yh.p4,when=yh.dt4||'4Y';
-      if(isNaN(p4)||p4<=0||cmp<=0){
-        setCond2('bad',yh.tooShort?'<4Y\u2717':'N/A\u2717');
-        invalidate(d.name||sym,yh.tooShort?'IPO <4Y (No 2022 price)':'No 4Y price','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
-        return;
+      if(min2<=0){
+        setCond2('ok','Skip\u2713');
+      }else if(isNaN(p4)||p4<=0||cmp<=0){
+        if(!isNaN(d.sRatio)){
+          if(d.sRatio<min2){
+            setCond2('bad',r1(d.sRatio)+'\u00D7S\u2717');
+            invalidate(d.name||sym,(d.sInfo||'4Y Sales')+' < '+r1(min2)+'x','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+            return;
+          }
+          setCond2('ok',r1(d.sRatio)+'\u00D7S\u2713');
+        }else{
+          setCond2('bad',yh.tooShort?'<4Y\u2717':'N/A\u2717');
+          invalidate(d.name||sym,yh.tooShort?'IPO <4Y (No 2022 price)':'No 4Y price','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+          return;
+        }
+      }else{
+        var mult=cmp/p4;
+        if(mult<min2){
+          setCond2('bad',r1(mult)+'\u00D7\u2717');
+          invalidate(d.name||sym,when+' \u20B9'+Math.round(p4)+' \u2192 \u20B9'+Math.round(cmp),'Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+          return;
+        }
+        setCond2('ok',r1(mult)+'\u00D7\u2713');
       }
-      var mult=cmp/p4;
-      if(mult<min2){
-        setCond2('bad',r1(mult)+'\u00D7\u2717');
-        invalidate(d.name||sym,when+' \u20B9'+Math.round(p4)+' \u2192 \u20B9'+Math.round(cmp),'Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
-        return;
-      }
-      setCond2('ok',r1(mult)+'\u00D7\u2713');
 
       if(ctx.valMode!==bank){
         ctx.valMode=bank;
