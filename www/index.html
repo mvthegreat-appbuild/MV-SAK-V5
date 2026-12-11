@@ -27,12 +27,11 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:radial-grad
 .full{flex:1}
 .nm input{all:unset;flex:1;font-size:14px;font-weight:500;text-transform:uppercase;min-width:0}
 .go{all:unset;cursor:pointer;padding:5px;margin:-5px}
-.sw{flex:none;cursor:pointer;--c:#a79bff}
-.sw .ln{gap:5px;padding:0 10px;color:#c9cde0;font-size:12px;font-weight:600;--bg:linear-gradient(#2c2f3c,#0d0e14)}
-.sw .dot{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.28);transition:background .2s}
+.sw{flex:none;max-width:155px;cursor:pointer;--c:#8a6bff}
+.sw .ln{gap:5px;padding:0 11px;color:#d6daf0;font-size:11.5px;font-weight:600;--bg:linear-gradient(#2c2f3c,#0d0e14)}
+#swlbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sw.on{--c:#4ddc7a}
 .sw.on .ln{color:#fff;--bg:linear-gradient(#17382a,#06120b);--c:#4ddc7a}
-.sw.on .dot{background:#35e060;box-shadow:0 0 8px #35e060}
 #bk{position:absolute;opacity:0;pointer-events:none;width:0;height:0}
 .cd{border-radius:19px;--c:#a79bff}
 .cd .ln{height:30px;border-radius:16px;padding:0 9px;gap:4px;justify-content:flex-start;--bg:linear-gradient(#2c2f3c,#0d0e14)}
@@ -105,12 +104,10 @@ svg{display:block;flex:none}
           <button class="go" id="go" aria-label="Fetch data"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg></button>
         </div>
       </div>
-      <label class="g sw" id="swb" title="This is a banking stock">
+      <label class="g sw" id="swb" title="Detected sector & EPS/BV mode (tap to switch)">
         <div class="ln">
-          <input type="checkbox" id="bk" aria-label="This is a banking stock">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M2 20h20M12 3l10 5H2z"/></svg>
-          <span>Bank</span>
-          <i class="dot" aria-hidden="true"></i>
+          <input type="checkbox" id="bk" aria-label="Book Value or EPS mode">
+          <span id="swlbl">EPS</span>
         </div>
       </label>
     </div>
@@ -187,7 +184,7 @@ svg{display:block;flex:none}
 
 <script>
 (function(){
-  var ids=['nm','cmp','eps','gr','pe','c1min','c2min'],LK='mvsak_list',cur=null,curName='',last=null,filter='all',dbgL=[],reqId=0,blocked=false,ctxCache=null;
+  var ids=['nm','cmp','eps','gr','pe','c1min','c2min'],LK='mvsak_list',cur=null,curName='',curSec='',last=null,filter='all',dbgL=[],reqId=0,blocked=false,ctxCache=null;
   function $(id){return document.getElementById(id)}
   function v(id){return parseFloat($(id).value)||0}
   function f(n){return Math.round(n).toLocaleString('en-IN')}
@@ -209,10 +206,24 @@ svg{display:block;flex:none}
   function note(s){if(dbgL.length<4)dbgL.push(String(s).slice(0,70))}
   function isBank(){return $('bk').checked}
   function mode(){
-    var b=isBank();
+    var b=isBank(),sec=curSec||(ctxCache&&ctxCache.sec&&ctxCache.sec.label)||'';
     $('swb').classList.toggle('on',b);
+    $('swlbl').textContent=(sec?(sec+' \u00B7 '):'')+(b?'BV':'EPS');
     $('lbE').textContent=b?'Book Value (Price BV)':'EPS';
     $('lbP').textContent=b?'Median P/B (5Y)':'Expected PE (5Y)';
+  }
+  function detectSector(secs){
+    var full=(secs||[]).join(' | ');
+    if(!full)return{bv:false,label:''};
+    if(/\bbanks?\b|\bbanking\b/i.test(full))return{bv:true,label:'Banking'};
+    if(/\bfinance\b|\bnbfc\b|\bmicrofinance\b|\bhousing finance\b|\bfinancial institution\b/i.test(full))return{bv:true,label:'Finance'};
+    if(/\bsteel\b|\bferrous\b|\bsponge iron\b|\bpig iron\b|\biron\s*(&|and)\s*steel\b/i.test(full))return{bv:true,label:'Steel'};
+    if(/\bmining\b|\bminerals?\b|\bcoal\b|\biron\s*ore\b|\bmetals\s*(&|and)\s*mining\b|\bnon\s*-?\s*ferrous\b|\bdiversified\s*metals\b/i.test(full))return{bv:true,label:'Mining'};
+    if(/\brealt(y|or)\b|\breal\s*estate\b|\bresidential,\s*commercial\s*projects\b|\breits?\b/i.test(full))return{bv:true,label:'Real Estate'};
+    if(/\binfrastructure\b|\bconstruction\b|\bport\s*(&|and)\s*port\b|\bairport\b|\bhighways?\b|\broad\s*assets\b/i.test(full))return{bv:true,label:'Infra'};
+    if(/\boil\b|\bpetroleum\b|\brefiner(y|ies)\b|\blpg\b|\blng\b|\bgas\s*(transmission|distribution|marketing)/i.test(full))return{bv:true,label:'Oil & Gas'};
+    if(!/manpower|power\s*tools/i.test(full)&&(/\bpower\b|\butilities\b/i.test(full)))return{bv:true,label:'Power'};
+    return{bv:false,label:secs[2]||secs[1]||secs[secs.length-1]||secs[0]||''};
   }
   function wAvg(g){
     var tw=0,ws=0;
@@ -222,8 +233,8 @@ svg{display:block;flex:none}
     });
     return tw?ws/tw:0;
   }
-  function save(){try{var o={};ids.forEach(function(i){o[i]=$(i).value});o.bk=isBank();localStorage.setItem('mvsak',JSON.stringify(o))}catch(e){}}
-  function load(){try{var o=JSON.parse(localStorage.getItem('mvsak')||'null');if(o){ids.forEach(function(i){if(o[i]!==undefined)$(i).value=o[i]});$('bk').checked=!!o.bk}}catch(e){}}
+  function save(){try{var o={};ids.forEach(function(i){o[i]=$(i).value});o.bk=isBank();o.sec=curSec;localStorage.setItem('mvsak',JSON.stringify(o))}catch(e){}}
+  function load(){try{var o=JSON.parse(localStorage.getItem('mvsak')||'null');if(o){ids.forEach(function(i){if(o[i]!==undefined)$(i).value=o[i]});$('bk').checked=!!o.bk;curSec=o.sec||''}}catch(e){}}
   function loadList(){try{return JSON.parse(localStorage.getItem(LK)||'[]')||[]}catch(e){return[]}}
   function saveList(a){try{localStorage.setItem(LK,JSON.stringify(a))}catch(e){}}
 
@@ -265,7 +276,7 @@ svg{display:block;flex:none}
     if(!cur||!last)return;
     var a=loadList(),i=-1;
     for(var j=0;j<a.length;j++)if(a[j].sym===cur){i=j;break}
-    var o={sym:cur,name:curName||cur,bk:isBank(),ts:(fresh||i<0)?Date.now():a[i].ts,status:i<0?'pending':a[i].status,cmp:last.cmp,eps:last.eps,g:last.g,pe:last.pe,tg:last.tg,lv:last.lv,dc:last.dc,n:last.n};
+    var o={sym:cur,name:curName||cur,sec:curSec||'',bk:isBank(),ts:(fresh||i<0)?Date.now():a[i].ts,status:i<0?'pending':a[i].status,cmp:last.cmp,eps:last.eps,g:last.g,pe:last.pe,tg:last.tg,lv:last.lv,dc:last.dc,n:last.n};
     if(i<0)a.unshift(o);else a[i]=o;
     saveList(a);updCount();
   }
@@ -280,9 +291,10 @@ svg{display:block;flex:none}
       var kept=x.status==='keep',c=kept?'#4ddc7a':'#ffb02e';
       var bg=kept?'linear-gradient(#17382a,#06120b)':'linear-gradient(#3a2a10,#120b03)';
       var dt=new Date(x.ts).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'});
+      var secTxt=x.sec?(' \u00B7 '+esc(x.sec)+(x.bk?' (BV)':' (EPS)')):(x.bk?' \u00B7 BV':'');
       return '<div class="g it" style="--c:'+c+'"><div class="ln" style="--bg:'+bg+';--c:'+c+'">'+
       '<div class="r1"><b>'+esc(x.name)+'</b><span class="bd'+(kept?'':' pp')+'">'+(kept?'Kept':'Pending')+'</span></div>'+
-      '<div class="sm">'+esc(x.sym)+(x.bk?' \u00B7 Bank':'')+' \u00B7 '+dt+' \u00B7 CMP '+r2(x.cmp)+' \u00B7 Target '+f(x.tg)+'</div>'+
+      '<div class="sm">'+esc(x.sym)+secTxt+' \u00B7 '+dt+' \u00B7 CMP '+r2(x.cmp)+' \u00B7 Target '+f(x.tg)+'</div>'+
       '<div class="r3">'+[2,3,4].map(function(m,i){return '<div><i>X/'+m+'</i><b>'+f(x.lv[i])+'</b>'+pct(x.dc[i])+'</div>'}).join('')+'</div>'+
       '<div class="ac"><button class="b" data-a="open" data-s="'+esc(x.sym)+'">Open</button>'+
       '<button class="b'+(kept?'':' kp')+'" data-a="keep" data-s="'+esc(x.sym)+'">'+(kept?'Undo keep':'Keep')+'</button>'+
@@ -388,7 +400,7 @@ svg{display:block;flex:none}
     else if(act==='del'){if(confirm('Remove '+a[i].name+' from Analysed Stocks?')){a.splice(i,1);saveList(a);if(cur===s)cur=null;updCount();renderList()}}
     else if(act==='open'){
       var x=a[i];
-      ctxCache=null;blocked=false;$('bk').checked=!!x.bk;mode();
+      ctxCache=null;blocked=false;curSec=x.sec||'';$('bk').checked=!!x.bk;mode();
       $('nm').value=x.sym;$('cmp').value=r2(x.cmp);$('eps').value=r2(x.eps);$('gr').value=r2(x.g);$('pe').value=r2(x.pe);
       cur=x.sym;curName=x.name;$('gx').textContent='';
       setCond1('','');setCond2('','');
@@ -471,12 +483,17 @@ svg{display:block;flex:none}
     });
   }
   function parsePage(html){
-    var doc=new DOMParser().parseFromString(html,'text/html'),o={sg:[],g:[],nse:'',bse:'',sRatio:NaN,sInfo:''},h1=doc.querySelector('h1');
+    var doc=new DOMParser().parseFromString(html,'text/html'),o={sg:[],g:[],sectors:[],nse:'',bse:'',sRatio:NaN,sInfo:''},h1=doc.querySelector('h1');
     o.name=h1?h1.textContent.replace(/\s+/g,' ').trim():'';
     doc.querySelectorAll('a[href]').forEach(function(a){
       var hr=a.getAttribute('href')||'',m;
       if(!o.nse&&(m=hr.match(/nseindia\.com.*[?&]symbol=([^&#]+)/i)))o.nse=decodeURIComponent(m[1]).trim().toUpperCase();
       if(!o.bse&&(m=hr.match(/bseindia\.com\/.*\/(\d{6})\/?$/i)))o.bse=m[1];
+    });
+    var peers=doc.getElementById('peers')||doc;
+    peers.querySelectorAll('a[href*="/market/"]').forEach(function(a){
+      var tx=a.textContent.replace(/\s+/g,' ').trim();
+      if(tx&&o.sectors.indexOf(tx)<0)o.sectors.push(tx);
     });
     if(!o.nse){var nm=html.match(/NSE:\s*([A-Z0-9&_-]+)/);if(nm)o.nse=nm[1]}
     if(!o.bse){var bm=html.match(/BSE:\s*(\d{6})/);if(bm)o.bse=bm[1]}
@@ -665,16 +682,16 @@ svg{display:block;flex:none}
   }
 
   function evaluateAll(ctx,rid){
-    var d=ctx.d,sym=ctx.sym,bank=isBank(),min1=v('c1min'),sgAvg=ctx.sgAvg;
+    var d=ctx.d,sym=ctx.sym,bank=isBank(),min1=v('c1min'),sgAvg=ctx.sgAvg,dispName=d.name||sym;
     if(isNaN(sgAvg)){
       setCond1('bad','N/A\u2717');
-      invalidate(d.name||sym,'Sales data missing','');
+      invalidate(dispName,'Sales data missing','');
       return;
     }
     if(sgAvg<=min1){
       setCond1('bad',r1(sgAvg)+'%\u2717');
       setCond2('','');
-      invalidate(d.name||sym,'Sales \u2264 '+r1(min1)+'%','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+      invalidate(dispName,'Sales \u2264 '+r1(min1)+'%','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
       return;
     }
     setCond1('ok',r1(sgAvg)+'%\u2713');
@@ -683,7 +700,7 @@ svg{display:block;flex:none}
     if(ctx.yhDone){
       pHist=Promise.resolve(ctx.yh);
     }else{
-      setSt(d.name||sym,'Checking 4Y price...');
+      setSt(dispName,'Checking 4Y price...');
       pHist=yahooHist(sym,d).then(function(yh){
         if(rid!==reqId)return null;
         if(!isNaN(yh.p4))return yh;
@@ -710,20 +727,20 @@ svg{display:block;flex:none}
         if(!isNaN(d.sRatio)){
           if(d.sRatio<min2){
             setCond2('bad',r1(d.sRatio)+'\u00D7S\u2717');
-            invalidate(d.name||sym,(d.sInfo||'4Y Sales')+' < '+r1(min2)+'x','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+            invalidate(dispName,(d.sInfo||'4Y Sales')+' < '+r1(min2)+'x','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
             return;
           }
           setCond2('ok',r1(d.sRatio)+'\u00D7S\u2713');
         }else{
           setCond2('bad',yh.tooShort?'<4Y\u2717':'N/A\u2717');
-          invalidate(d.name||sym,yh.tooShort?'IPO <4Y (No 2022 price)':'No 4Y price','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+          invalidate(dispName,yh.tooShort?'IPO <4Y (No 2022 price)':'No 4Y price','Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
           return;
         }
       }else{
         var mult=cmp/p4;
         if(mult<min2){
           setCond2('bad',r1(mult)+'\u00D7\u2717');
-          invalidate(d.name||sym,when+' \u20B9'+Math.round(p4)+' \u2192 \u20B9'+Math.round(cmp),'Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
+          invalidate(dispName,when+' \u20B9'+Math.round(p4)+' \u2192 \u20B9'+Math.round(cmp),'Sales: '+d.sg.map(function(x){return x[0].replace(' Years','Y')+' '+x[1]+'%'}).join(' \u00B7 '));
           return;
         }
         setCond2('ok',r1(mult)+'\u00D7\u2713');
@@ -749,10 +766,10 @@ svg{display:block;flex:none}
         }
       }
 
-      cur=sym;curName=d.name||sym;
+      cur=sym;curName=d.name||sym;curSec=(ctx.sec&&ctx.sec.label)||'';
       calc();
       var medReady=ctx.medBank===bank&&!isNaN(ctx.med);
-      var pMed=medReady?Promise.resolve(ctx.med):(setSt(d.name||sym,'Loading 5Y median...'),medianOf(ctx.html,bank).then(function(m){ctx.med=m;ctx.medBank=bank;return m}));
+      var pMed=medReady?Promise.resolve(ctx.med):(setSt(dispName,'Loading 5Y median...'),medianOf(ctx.html,bank).then(function(m){ctx.med=m;ctx.medBank=bank;return m}));
       return pMed.then(function(med){
         if(rid!==reqId)return;
         var badge,px=!isNaN(d.price)?d.price:cmp;
@@ -774,14 +791,14 @@ svg{display:block;flex:none}
           badge='PE '+(isNaN(d.pe)?'-':r2(d.pe))+' \u00B7 Med '+(isNaN(med)?'-':r2(med));
         }
         upsert(true);
-        setSt(d.name||sym,badge);
+        setSt(dispName,badge);
       });
     });
   }
 
   function fetchAll(){
     var q=$('nm').value.trim();if(!q)return;
-    var rid=++reqId;dbgL=[];ctxCache=null;
+    var rid=++reqId;dbgL=[];ctxCache=null;curSec='';
     setCond1('','');setCond2('','');$('gx').textContent='';
     setSt('Fetching '+q.toUpperCase()+'...','');
     var sym;
@@ -792,8 +809,12 @@ svg{display:block;flex:none}
       if(rid!==reqId||!html)return;
       var d=parsePage(html);
       if(isNaN(d.price)&&isNaN(d.pe)&&isNaN(d.bv))throw new Error('page has no price data');
+      var sec=detectSector(d.sectors);
+      curSec=sec.label||'';
+      $('bk').checked=!!sec.bv;
       var sgAvg=d.sg.length?wAvg(d.sg):NaN;
-      ctxCache={sym:sym,html:html,d:d,sgAvg:sgAvg,yh:null,yhDone:false,med:NaN,medBank:null,valMode:null};
+      ctxCache={sym:sym,html:html,d:d,sec:sec,sgAvg:sgAvg,yh:null,yhDone:false,med:NaN,medBank:null,valMode:null};
+      mode();
       return evaluateAll(ctxCache,rid);
     }).catch(function(e){
       if(rid!==reqId)return;
@@ -813,7 +834,7 @@ svg{display:block;flex:none}
 
   $('go').addEventListener('click',fetchAll);
   $('nm').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();$('nm').blur();fetchAll()}});
-  $('nm').addEventListener('input',function(){cur=null;ctxCache=null});
+  $('nm').addEventListener('input',function(){cur=null;ctxCache=null;curSec='';mode()});
   $('c1min').addEventListener('input',onCondEdit);
   $('c2min').addEventListener('input',onCondEdit);
   $('cmp').addEventListener('input',function(){
